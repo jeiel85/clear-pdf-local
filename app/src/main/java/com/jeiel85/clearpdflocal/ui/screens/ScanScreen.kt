@@ -625,12 +625,17 @@ fun ScanScreen(
                     Button(
                         onClick = {
                             isCompiling = true
-                            viewModel.generatePdfFromScanned(documentNameInput, makeSearchable) { _ ->
-                                showSaveDialog = false
-                                isCompiling = false
-                                viewModel.clearScannedPages()
-                                onNavigateBack()
-                            }
+                            viewModel.generatePdfFromScanned(
+                                documentNameInput,
+                                makeSearchable,
+                                onFinished = { _ ->
+                                    showSaveDialog = false
+                                    isCompiling = false
+                                    viewModel.clearScannedPages()
+                                    onNavigateBack()
+                                },
+                                onFailed = { isCompiling = false }
+                            )
                         },
                         enabled = !isCompiling
                     ) {

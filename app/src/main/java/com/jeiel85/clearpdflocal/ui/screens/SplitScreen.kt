@@ -195,10 +195,17 @@ fun SplitScreen(
                             onClick = {
                                 if (pageRangeInput.isNotBlank()) {
                                     isSplitting = true
-                                    viewModel.executeSplit(selectedPdfUri!!, pageRangeInput, outputFileName) { _ ->
-                                        isSplitting = false
-                                        showSuccessDialog = true
-                                    }
+                                    viewModel.executeSplit(
+                                        selectedPdfUri!!,
+                                        pageRangeInput,
+                                        outputFileName,
+                                        onFinished = { file ->
+                                            outputFileName = file.nameWithoutExtension // may have gained a " (n)" suffix
+                                            isSplitting = false
+                                            showSuccessDialog = true
+                                        },
+                                        onFailed = { isSplitting = false }
+                                    )
                                 }
                             },
                             modifier = Modifier

@@ -151,7 +151,12 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // debug.keystore is git-ignored (local, shared across reinstalls on this PC). On a fresh
+      // clone or in CI it doesn't exist, so fall back to AGP's default debug signing instead of
+      // failing assembleDebug.
+      if (file("${rootDir}/debug.keystore").isFile) {
+        signingConfig = signingConfigs.getByName("debugConfig")
+      }
     }
   }
   compileOptions {

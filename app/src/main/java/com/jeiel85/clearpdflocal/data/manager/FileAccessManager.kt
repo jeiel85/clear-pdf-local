@@ -47,11 +47,19 @@ object FileAccessManager {
     }
 
     fun takePersistableUriPermission(context: Context, uri: Uri) {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return
         try {
             val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             context.contentResolver.takePersistableUriPermission(uri, takeFlags)
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not take persistable permission for uri (often normal for non-SAF uris)", e)
+        } catch (e: SecurityException) {
+            // Read-only providers grant no persistable WRITE; asking for READ|WRITE then throws
+            // and no grant is kept at all, so the recent-file entry can't be reopened after a
+            // restart. The app only reads source documents, so READ alone is what matters.
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e2: SecurityException) {
+                Log.w(TAG, "No persistable permission offered for uri (normal for non-SAF uris)", e2)
+            }
         }
     }
 
@@ -60,21 +68,21 @@ object FileAccessManager {
      * PdfRenderer requires a seekable FileDescriptor, which Uri stream doesn't always support cleanly.
      */
     fun copyToInternalCache(context: Context, uri: Uri, tempName: String): File? {
+        val cacheFile = File(context.cacheDir, tempName)
         return try {
-            val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
-            val cacheFile = File(context.cacheDir, tempName)
             if (cacheFile.exists()) {
                 cacheFile.delete()
             }
-            if (inputStream != null) {
+            val inputStream: InputStream = context.contentResolver.openInputStream(uri) ?: return null
+            inputStream.use { input ->
                 FileOutputStream(cacheFile).use { outputStream ->
-                    inputStream.copyTo(outputStream)
+                    input.copyTo(outputStream)
                 }
-                cacheFile
-            } else {
-                null
             }
+            cacheFile
         } catch (e: Exception) {
+            // Don't leave a truncated copy behind (it would look like a valid-but-broken PDF).
+            cacheFile.delete()
             Log.e(TAG, "Fail copying stream to cache", e)
             null
         }
