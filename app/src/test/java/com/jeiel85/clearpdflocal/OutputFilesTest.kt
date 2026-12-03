@@ -19,7 +19,7 @@ class OutputFilesTest {
     @Test
     fun `sanitize strips path separators so the name cannot escape the directory`() {
         assertEquals("_.._evil", OutputFiles.sanitizeBaseName("/../evil"))
-        assertEquals("a_b_c", OutputFiles.sanitizeBaseName("a/b\c"))
+        assertEquals("a_b_c", OutputFiles.sanitizeBaseName("a/b\\c"))
         assertEquals("report", OutputFiles.sanitizeBaseName("report.PDF"))
         assertEquals("hidden", OutputFiles.sanitizeBaseName("..hidden"))
     }
