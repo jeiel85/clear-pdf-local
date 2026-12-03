@@ -175,10 +175,15 @@ fun MergeScreen(
                 Button(
                     onClick = {
                         isMerging = true
-                        viewModel.executeMerge(outputFileName) { _ ->
-                            isMerging = false
-                            showSuccessDialog = true
-                        }
+                        viewModel.executeMerge(
+                            outputFileName,
+                            onFinished = { file ->
+                                outputFileName = file.nameWithoutExtension // may have gained a " (n)" suffix
+                                isMerging = false
+                                showSuccessDialog = true
+                            },
+                            onFailed = { isMerging = false }
+                        )
                     },
                     modifier = Modifier
                         .fillMaxWidth()

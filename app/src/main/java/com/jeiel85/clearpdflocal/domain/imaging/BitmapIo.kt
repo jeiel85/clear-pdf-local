@@ -21,9 +21,7 @@ object BitmapIo {
         BitmapFactory.decodeFile(path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-        var sample = 1
-        val longest = maxOf(bounds.outWidth, bounds.outHeight)
-        while (longest / sample > maxDim) sample *= 2
+        val sample = ImageSampling.sampleSizeFor(bounds.outWidth, bounds.outHeight, maxDim)
 
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample

@@ -184,11 +184,16 @@ fun ImageToPdfScreen(
                 Button(
                     onClick = {
                         isProcessing = true
-                        viewModel.generatePdfFromImages(outputFileName) { file ->
-                            generatedFilePath = file.absolutePath
-                            showSuccessDialog = true
-                            isProcessing = false
-                        }
+                        viewModel.generatePdfFromImages(
+                            outputFileName,
+                            onFinished = { file ->
+                                generatedFilePath = file.absolutePath
+                                outputFileName = file.nameWithoutExtension // may have gained a " (n)" suffix
+                                showSuccessDialog = true
+                                isProcessing = false
+                            },
+                            onFailed = { isProcessing = false }
+                        )
                     },
                     modifier = Modifier
                         .fillMaxWidth()

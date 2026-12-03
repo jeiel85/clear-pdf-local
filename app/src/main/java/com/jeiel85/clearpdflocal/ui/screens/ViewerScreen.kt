@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.jeiel85.clearpdflocal.domain.usecase.PdfRenderSizing
 import androidx.compose.animation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -67,6 +68,10 @@ fun ViewerScreen(
 
     var pdfFile by remember { mutableStateOf<File?>(null) }
     var pdfRenderer by remember { mutableStateOf<PdfRenderer?>(null) }
+    // PdfRenderer allows only one open page at a time and is not thread-safe, while every
+    // visible page renders concurrently on Dispatchers.IO. All renderer access (including close)
+    // goes through this lock.
+    val renderLock = remember { Any() }
     var pfd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
     var pageCount by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
@@ -130,7 +135,10 @@ fun ViewerScreen(
     DisposableEffect(Unit) {
         onDispose {
             try {
-                pdfRenderer?.close()
+                synchronized(renderLock) {
+                    pdfRenderer?.close()
+                    pdfRenderer = null
+                }
                 pfd?.close()
                 pdfFile?.delete()
             } catch (e: Exception) {
@@ -325,6 +333,7 @@ fun ViewerScreen(
                             pdfRenderer?.let { renderer ->
                                 PdfPageItem(
                                     renderer = renderer,
+                                    renderLock = renderLock,
                                     pageIndex = idx
                                 )
                             }
@@ -520,6 +529,7 @@ fun ViewerScreen(
 @Composable
 fun PdfPageItem(
     renderer: PdfRenderer,
+    renderLock: Any,
     pageIndex: Int
 ) {
     var pageBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -528,23 +538,29 @@ fun PdfPageItem(
     LaunchedEffect(pageIndex) {
         withContext(Dispatchers.IO) {
             try {
-                val page = renderer.openPage(pageIndex)
-                
-                // Screen display scale: standard 2x for sharp view
-                val scale = 1.8f
-                val w = (page.width * scale).toInt()
-                val h = (page.height * scale).toInt()
-                
-                val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                bitmap.eraseColor(Color.WHITE)
-                
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                page.close()
-                
+                val bitmap = synchronized(renderLock) {
+                    renderer.openPage(pageIndex).use { page ->
+                        // Screen display scale 1.8x, capped so an oversized page can't OOM.
+                        val size = PdfRenderSizing.renderSize(page.width, page.height, preferredScale = 1.8f)
+                        val bmp = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
+                        try {
+                            bmp.eraseColor(Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        } catch (t: Throwable) {
+                            bmp.recycle()
+                            throw t
+                        }
+                        bmp
+                    }
+                }
+
                 pageBitmap = bitmap
             } catch (e: Exception) {
                 Log.e("PdfPageItem", "Failed to render page $pageIndex", e)
                 renderError = e.localizedMessage ?: "Page render error"
+            } catch (e: OutOfMemoryError) {
+                Log.e("PdfPageItem", "Out of memory rendering page $pageIndex", e)
+                renderError = "Not enough memory to render this page"
             }
         }
     }

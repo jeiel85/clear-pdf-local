@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.jeiel85.clearpdflocal.data.local.AppDatabase
 import com.jeiel85.clearpdflocal.data.manager.FileAccessManager
+import com.jeiel85.clearpdflocal.data.manager.OutputFiles
 import com.jeiel85.clearpdflocal.data.manager.SettingsManager
 import com.jeiel85.clearpdflocal.data.model.Bookmark
 import com.jeiel85.clearpdflocal.data.model.RecentFile
@@ -190,19 +191,25 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         _selectedImagesForPdf.value = emptyList()
     }
 
-    fun generatePdfFromImages(outputName: String, onFinished: (File) -> Unit) {
+    fun generatePdfFromImages(outputName: String, onFinished: (File) -> Unit, onFailed: () -> Unit = {}) {
         val uris = _selectedImagesForPdf.value
-        if (uris.isEmpty()) return
+        if (uris.isEmpty()) {
+            onFailed()
+            return
+        }
         viewModelScope.launch {
+            var succeeded = false
             try {
-                val cleanName = if (outputName.endsWith(".pdf", ignoreCase = true)) outputName else "$outputName.pdf"
                 val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val outputFile = File(downloadsDir, cleanName)
+                // Never overwrite an existing document and never let the typed name escape Downloads.
+                val outputFile = OutputFiles.resolve(downloadsDir, outputName)
+                val cleanName = outputFile.name
 
                 val result = ImageToPdfUseCase.execute(context, uris, outputFile)
                 if (result.isSuccess) {
                     _operationMessage.emit("PDF generated in Downloads: $cleanName")
                     clearImagesForPdf()
+                    succeeded = true
                     onFinished(result.getOrThrow())
                 } else {
                     _operationMessage.emit("Failed to generate PDF: ${result.exceptionOrNull()?.message}")
@@ -210,6 +217,9 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 Log.e("PdfViewModel", "Error creating PDF from images", e)
                 _operationMessage.emit("Error generating PDF: ${e.message}")
+            } finally {
+                // Re-enable the screen's button/spinner on every failure path.
+                if (!succeeded) onFailed()
             }
         }
     }
@@ -466,17 +476,22 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
      * adds an invisible text layer; if that fails it falls back to a plain image PDF so the
      * user always gets a file.
      */
-    fun generatePdfFromScanned(outputName: String, searchable: Boolean, onFinished: (File) -> Unit) {
+    fun generatePdfFromScanned(outputName: String, searchable: Boolean, onFinished: (File) -> Unit, onFailed: () -> Unit = {}) {
         val pages = _scannedPages.value
-        if (pages.isEmpty()) return
+        if (pages.isEmpty()) {
+            onFailed()
+            return
+        }
         val paths = pages.map { it.processedPath }
         // Stays on the Main dispatcher: the use-cases switch to IO internally, and onFinished
         // touches navigation / Compose state which must run on the main thread.
         viewModelScope.launch {
+            var succeeded = false
             try {
-                val cleanName = if (outputName.endsWith(".pdf", ignoreCase = true)) outputName else "$outputName.pdf"
                 val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val outputFile = File(downloadsDir, cleanName)
+                // Never overwrite an existing document and never let the typed name escape Downloads.
+                val outputFile = OutputFiles.resolve(downloadsDir, outputName)
+                val cleanName = outputFile.name
 
                 var result = if (searchable) {
                     SearchablePdfUseCase.execute(context, paths, outputFile)
@@ -493,12 +508,16 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                         if (searchable) "Searchable scan PDF saved: $cleanName" else "Scan PDF saved: $cleanName"
                     )
                     clearScannedPages()
+                    succeeded = true
                     onFinished(result.getOrThrow())
                 } else {
                     _operationMessage.emit("Scan conversion failed.")
                 }
             } catch (e: Exception) {
                 _operationMessage.emit("Error generating scan PDF: ${e.message}")
+            } finally {
+                // Re-enable the screen's button/spinner on every failure path.
+                if (!succeeded) onFailed()
             }
         }
     }
@@ -525,40 +544,52 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun executeMerge(outputName: String, onFinished: (File) -> Unit) {
+    fun executeMerge(outputName: String, onFinished: (File) -> Unit, onFailed: () -> Unit = {}) {
         val uris = _selectedPdfsForMerge.value
-        if (uris.isEmpty()) return
+        if (uris.isEmpty()) {
+            onFailed()
+            return
+        }
         viewModelScope.launch {
+            var succeeded = false
             try {
-                val cleanName = if (outputName.endsWith(".pdf", ignoreCase = true)) outputName else "$outputName.pdf"
                 val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val outputFile = File(downloadsDir, cleanName)
+                // Never overwrite an existing document and never let the typed name escape Downloads.
+                val outputFile = OutputFiles.resolve(downloadsDir, outputName)
+                val cleanName = outputFile.name
 
                 val result = MergePdfUseCase.execute(context, uris, outputFile)
                 if (result.isSuccess) {
                     _operationMessage.emit("Merged PDF saved successfully as $cleanName")
                     _selectedPdfsForMerge.value = emptyList()
+                    succeeded = true
                     onFinished(result.getOrThrow())
                 } else {
                     _operationMessage.emit("Merge empty or failed: ${result.exceptionOrNull()?.message}")
                 }
             } catch (e: Exception) {
                 _operationMessage.emit("Error merging files: ${e.message}")
+            } finally {
+                // Re-enable the screen's button/spinner on every failure path.
+                if (!succeeded) onFailed()
             }
         }
     }
 
     // Split logic
-    fun executeSplit(pdfUri: Uri, pageRange: String, outputName: String, onFinished: (File) -> Unit) {
+    fun executeSplit(pdfUri: Uri, pageRange: String, outputName: String, onFinished: (File) -> Unit, onFailed: () -> Unit = {}) {
         viewModelScope.launch {
+            var succeeded = false
             try {
-                val cleanName = if (outputName.endsWith(".pdf", ignoreCase = true)) outputName else "$outputName.pdf"
                 val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val outputFile = File(downloadsDir, cleanName)
+                // Never overwrite an existing document and never let the typed name escape Downloads.
+                val outputFile = OutputFiles.resolve(downloadsDir, outputName)
+                val cleanName = outputFile.name
 
                 val result = SplitPdfUseCase.execute(context, pdfUri, pageRange, outputFile)
                 if (result.isSuccess) {
                     _operationMessage.emit("Split PDF saved successfully as $cleanName")
+                    succeeded = true
                     onFinished(result.getOrThrow())
                 } else {
                     val errMsg = result.exceptionOrNull()?.message ?: "Unknown split issue"
@@ -566,6 +597,9 @@ class PdfViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 _operationMessage.emit("Error splitting file: ${e.message}")
+            } finally {
+                // Re-enable the screen's button/spinner on every failure path.
+                if (!succeeded) onFailed()
             }
         }
     }

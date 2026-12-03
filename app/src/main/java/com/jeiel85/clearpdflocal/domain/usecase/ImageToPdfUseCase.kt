@@ -3,54 +3,79 @@ package com.jeiel85.clearpdflocal.domain.usecase
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import com.jeiel85.clearpdflocal.data.manager.OutputFiles
+import com.jeiel85.clearpdflocal.domain.imaging.ImageSampling
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
-import java.io.InputStream
+import java.io.IOException
 
 object ImageToPdfUseCase {
+
+    /**
+     * Longest edge the image is decoded at. A full-resolution 48 MP photo would need ~190 MB as
+     * ARGB and crash with OutOfMemoryError; 3000 px keeps documents sharp. The PDF page keeps the
+     * original pixel dimensions, so page size is unchanged.
+     */
+    private const val MAX_DIM = 3000
+
     suspend fun execute(
         context: Context,
         imageUris: List<Uri>,
         outputFile: File
     ): Result<File> = withContext(Dispatchers.IO) {
+        val pdfDocument = PdfDocument()
         try {
-            val pdfDocument = PdfDocument()
-
+            if (imageUris.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("No images selected."))
+            }
             imageUris.forEachIndexed { index, uri ->
-                val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
-                if (inputStream != null) {
-                    val originalBitmap = BitmapFactory.decodeStream(inputStream)
-                    inputStream.close()
-                    if (originalBitmap != null) {
-                        // Create a standard A4 page size or adapt to bitmap size
-                        // A4 is roughly 595 x 842 points (at 72 dpi)
-                        val pageWidth = originalBitmap.width
-                        val pageHeight = originalBitmap.height
-                        
-                        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, index + 1).create()
-                        val page = pdfDocument.startPage(pageInfo)
-                        
-                        page.canvas.drawBitmap(originalBitmap, 0f, 0f, null)
-                        pdfDocument.finishPage(page)
-                        
-                        originalBitmap.recycle()
-                    }
+                // An unreadable image fails the whole job instead of silently producing a PDF
+                // that is missing pages.
+                val (srcW, srcH) = readBounds(context, uri)
+                    ?: throw IOException("Image ${index + 1} could not be read.")
+                val bitmap = decodeSampled(context, uri, ImageSampling.sampleSizeFor(srcW, srcH, MAX_DIM))
+                    ?: throw IOException("Image ${index + 1} could not be decoded.")
+                try {
+                    val pageInfo = PdfDocument.PageInfo.Builder(srcW, srcH, index + 1).create()
+                    val page = pdfDocument.startPage(pageInfo)
+                    page.canvas.drawBitmap(bitmap, null, Rect(0, 0, srcW, srcH), null)
+                    pdfDocument.finishPage(page)
+                } finally {
+                    bitmap.recycle()
                 }
             }
 
-            FileOutputStream(outputFile).use { out ->
-                pdfDocument.writeTo(out)
-            }
-            pdfDocument.close()
-
+            OutputFiles.writeAtomically(outputFile) { out -> pdfDocument.writeTo(out) }
             Result.success(outputFile)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
+        } catch (e: OutOfMemoryError) {
+            Result.failure(IllegalStateException("Not enough memory to convert these images.", e))
+        } finally {
+            pdfDocument.close()
         }
+    }
+
+    private fun readBounds(context: Context, uri: Uri): Pair<Int, Int>? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        // decodeStream returns null in bounds-only mode, so check the stream, not the result.
+        val stream = context.contentResolver.openInputStream(uri) ?: return null
+        stream.use { BitmapFactory.decodeStream(it, null, opts) }
+        return if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
+    }
+
+    private fun decodeSampled(context: Context, uri: Uri, sample: Int): Bitmap? {
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
     }
 }
