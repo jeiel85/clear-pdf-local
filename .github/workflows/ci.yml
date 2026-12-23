@@ -38,9 +38,20 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Unit tests
+      # A plugin repository that is briefly unavailable fails the build before any test runs.
+      # Only this configuration step is retried, so a real test failure is never hidden.
+      - name: Resolve Gradle plugins
         run: |
           chmod +x ./gradlew
+          for attempt in 1 2 3; do
+            ./gradlew help --no-daemon && exit 0
+            echo "::warning::Gradle configuration failed (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 30)); fi
+          done
+          exit 1
+
+      - name: Unit tests
+        run: |
           ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Assemble debug APK
